@@ -1,0 +1,75 @@
+name: Build rule-sets
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "source/**"
+      - "scripts/**"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SING_BOX_VERSION: "1.12.0"
+  MIHOMO_VERSION: "1.19.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          pip install pyyaml
+
+          curl -fsSL -o sb.tar.gz \
+            "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz"
+          tar -xzf sb.tar.gz
+          sudo install -m 755 sing-box-*/sing-box /usr/local/bin/sing-box
+
+          curl -fsSL -o mihomo.gz \
+            "https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/mihomo-linux-amd64-v${MIHOMO_VERSION}.gz"
+          gunzip mihomo.gz
+          sudo install -m 755 mihomo /usr/local/bin/mihomo
+
+          sing-box version
+          mihomo -v
+
+      - name: Build rule-sets
+        working-directory: src
+        run: python3 scripts/build.py
+
+      - name: Checkout ruleset branch
+        uses: actions/checkout@v4
+        with:
+          ref: ruleset
+          path: out
+
+      - name: Publish to ruleset branch
+        run: |
+          cd out
+          rm -rf singbox mihomo
+          cp -r ../src/dist/singbox ../src/dist/mihomo .
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "没有变化，跳过提交"
+          else
+            git commit -m "chore: update rule-sets ($(date -u '+%F %T') UTC)"
+            git push origin ruleset
+          fi
