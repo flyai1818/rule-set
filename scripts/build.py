@@ -33,16 +33,25 @@ def build_one(src: pathlib.Path):
     data = yaml.safe_load(src.read_text(encoding="utf-8")) or {}
     domains = clean_list(data.get("domain"))
     suffixes = clean_list(data.get("domain_suffix"))
+    cidrs = clean_list(data.get("ip_cidr"))
 
-    if not domains and not suffixes:
+    has_domain = bool(domains or suffixes)
+    has_ip = bool(cidrs)
+
+    if not has_domain and not has_ip:
         print(f"SKIP {tag}: 没有任何规则")
         return
+    if has_domain and has_ip:
+        raise SystemExit(f"{tag}: domain 与 ip_cidr 不能混在同一个文件里，请拆分")
 
+    # ---------- sing-box ----------
     rule = {}
     if domains:
         rule["domain"] = domains
     if suffixes:
         rule["domain_suffix"] = suffixes
+    if cidrs:
+        rule["ip_cidr"] = cidrs
 
     sb_json = BUILD_DIR / f"{tag}.singbox.json"
     sb_json.write_text(
@@ -57,19 +66,27 @@ def build_one(src: pathlib.Path):
         check=True,
     )
 
-    payload = domains + [f"+.{s}" for s in suffixes]
+    # ---------- mihomo ----------
+    if has_ip:
+        behavior = "ipcidr"
+        payload = cidrs
+    else:
+        behavior = "domain"
+        payload = domains + [f"+.{s}" for s in suffixes]
+
     mh_yaml = BUILD_DIR / f"{tag}.mihomo.yaml"
     mh_yaml.write_text(
         yaml.safe_dump({"payload": payload}, allow_unicode=True, sort_keys=False),
         encoding="utf-8",
     )
     subprocess.run(
-        [MIHOMO_BIN, "convert-ruleset", "domain", "yaml",
+        [MIHOMO_BIN, "convert-ruleset", behavior, "yaml",
          str(mh_yaml), str(DIST_MH / f"{tag}.mrs")],
         check=True,
     )
 
-    print(f"OK   {tag}: domain={len(domains)}, domain_suffix={len(suffixes)}")
+    print(f"OK   {tag}: behavior={behavior}, "
+          f"domain={len(domains)}, domain_suffix={len(suffixes)}, ip_cidr={len(cidrs)}")
 
 
 def main():
